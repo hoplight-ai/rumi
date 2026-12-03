@@ -874,6 +874,103 @@ ok('every CUE_KEY has a generated line', (() => {
   }
 }
 
+/* ---- 14. the pronunciation list rides on every recording call (RUMISAY1, 2026-12-03) ----
+ * Rumi's letters are said through a list kept on the voice account (pronunciation/rumi-es.pls,
+ * its account id and version in pronunciation/rumi-es.json). A recording call that forgets the
+ * list records a letter however the voice reads it that day, so both recording calls are run
+ * here against a fake service and the body each one sends is read. No network, no key, no credit. */
+{
+  const PRON_DIR = path.join(ROOT, 'pronunciation');
+  const lockPath = path.join(PRON_DIR, 'rumi-es.json');
+  let lock = null;
+  try { lock = JSON.parse(fs.readFileSync(lockPath, 'utf8')); } catch { lock = null; }
+  ok('pronounce: pronunciation/rumi-es.json names the dictionary id and version id',
+    !!(lock && typeof lock.id === 'string' && lock.id && typeof lock.version_id === 'string' && lock.version_id));
+
+  const eleven = await import('./rumi-eleven.mjs');
+  const bake = await import('./rumi-eleven-bakeoff.mjs');
+  let pron = null;
+  try { pron = await import('./rumi-pronounce.mjs'); } catch { pron = null; }
+
+  // The list must never rename a clip: a renamed clip is a paid re-record of every clip.
+  // These three names are what clipFile gave on 2026-12-03, before the list existed.
+  ok('pronounce: clip names unchanged by the list (3 pinned)',
+    eleven.clipFile('eñe. ñ de niña', 'pinvoice') === 'f68b7fd0ca81e200.mp3'
+    && eleven.clipFile('erre. r de rana', 'pinvoice') === 'f47d6ba14cdf7fc1.mp3'
+    && eleven.clipFile('a. a de agua', 'pinvoice') === '712aae4453177806.mp3');
+
+  const realFetch = globalThis.fetch;
+  const hadKey = process.env.ELEVENLABS_API_KEY;
+  const sent = [];
+  globalThis.fetch = async (url, init = {}) => {
+    sent.push({ url: String(url), body: init.body ? JSON.parse(init.body) : null });
+    const payload = { audio_base64: Buffer.alloc(1024, 1).toString('base64'), alignment: null };
+    return { ok: true, status: 200, json: async () => payload, text: async () => '', arrayBuffer: async () => new ArrayBuffer(1024) };
+  };
+  if (!hadKey) process.env.ELEVENLABS_API_KEY = 'fake-key-for-the-unit-test';
+  const tmp = fs.mkdtempSync(path.join((await import('node:os')).tmpdir(), 'rumi-pron-'));
+  const want = lock ? [{ pronunciation_dictionary_id: lock.id, version_id: lock.version_id }] : null;
+  const carries = (b) => !!(b && want && JSON.stringify(b.pronunciation_dictionary_locators) === JSON.stringify(want));
+  try {
+    let threw = '';
+    try {
+      if (typeof eleven.synth !== 'function') throw new Error('rumi-eleven.mjs exports no synth');
+      await eleven.synth('eñe. Ñ de niña', 'fakevoice', 'es', path.join(tmp, 'a.mp3'));
+    } catch (e) { threw = e.message; }
+    const b1 = sent.find((s) => /text-to-speech\/fakevoice/.test(s.url));
+    ok(`pronounce: rumi-eleven's recording call sends the list${threw ? ` (${threw})` : ''}`, carries(b1?.body));
+
+    threw = '';
+    try {
+      if (typeof bake.synth !== 'function') throw new Error('rumi-eleven-bakeoff.mjs exports no synth');
+      await bake.synth('erre. R de rana', 'fakebake', path.join(tmp, 'b.mp3'));
+    } catch (e) { threw = e.message; }
+    const b2 = sent.find((s) => /text-to-speech\/fakebake/.test(s.url));
+    ok(`pronounce: the bake-off's recording call sends the list${threw ? ` (${threw})` : ''}`, carries(b2?.body));
+
+    // A missing or unreadable list stops the recording before any call is made.
+    let stopped = '';
+    try { pron?.readLocators(path.join(tmp, 'no-such-list.json')); } catch (e) { stopped = e.message; }
+    ok('pronounce: a missing list stops with a plain error rather than recording without it',
+      !!pron && /pronunciation list/i.test(stopped));
+  } finally {
+    globalThis.fetch = realFetch;
+    if (!hadKey) delete process.env.ELEVENLABS_API_KEY;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+
+  // The list in the repo is the list on the account: the json records the hash of the PLS
+  // it was made from, so a PLS edited without `npm run rumi:11:pronounce` fails here.
+  const plsPath = path.join(PRON_DIR, 'rumi-es.pls');
+  const pls = fs.existsSync(plsPath) ? fs.readFileSync(plsPath, 'utf8') : '';
+  const rules = pron && pls ? pron.parsePls(pls) : [];
+  ok('pronounce: the json was made from the PLS as it is now',
+    !!(pron && lock && pls && lock.pls_sha256 === pron.plsHash(pls) && lock.rules === rules.length));
+
+  // Every alphabet line's lone capital is aliased to the name the same line says, except
+  // the three capitals that are also ordinary words elsewhere in what Rumi records.
+  const alpha = /^([^.]+)\. (\S{1,2}) de /;
+  const lines = collect(html).map((it) => it.text).filter((t) => alpha.test(t));
+  const NOT_LISTED = new Set(['A', 'I', 'K']);
+  const byGlyph = new Map(rules.map((r) => [r.string_to_replace, r.alias]));
+  const wrong = lines.filter((t) => {
+    const [, name, glyph] = t.match(alpha);
+    return NOT_LISTED.has(glyph) ? byGlyph.has(glyph) : byGlyph.get(glyph) !== name;
+  });
+  ok(`pronounce: 24 of the 27 letters alias to the name Rumi's own line says (${lines.length} lines)`,
+    lines.length === 27 && rules.length === 24 && wrong.length === 0);
+
+  // A rule matches whole words, case-sensitively, across every call. So no listed capital may
+  // stand alone in any other line Rumi records, Spanish or English, or the list would change it.
+  const corpus = [...collect(html).map((it) => it.text), ...collectEnglish(html).map((it) => it.text)];
+  const leaks = rules.filter((r) => {
+    const rx = new RegExp(`(?<![\\p{L}\\p{N}])${r.string_to_replace}(?![\\p{L}\\p{N}])`, 'u');
+    return corpus.some((t) => rx.test(t) && !(alpha.test(t) && t.match(alpha)[2] === r.string_to_replace));
+  });
+  ok(`pronounce: no listed letter stands alone in any other recorded line${leaks.length ? ` (${leaks.map((r) => r.string_to_replace).join(' ')})` : ''}`,
+    rules.length > 0 && leaks.length === 0);
+}
+
 console.log(`${pass} passed, ${fails.length} failed`);
 for (const f of fails) console.log(`  FAIL  ${f}`);
 process.exit(fails.length ? 1 : 0);

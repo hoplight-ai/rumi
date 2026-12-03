@@ -41,6 +41,7 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { collect } from './rumi-strings.mjs';
 import { collectEnglish } from './rumi-cues.mjs';
+import { readLocators } from './rumi-pronounce.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const API = 'https://api.elevenlabs.io';
@@ -137,8 +138,12 @@ async function api(route, init = {}) {
   return res;
 }
 
-/** One clip. Returns { bytes, alignment } — alignment is null when timestamps are off. */
-async function synth(text, voice, lang, dest) {
+/** One clip. Returns { bytes, alignment } — alignment is null when timestamps are off.
+ *  RUMISAY1, 2026-12-03: every call sends Rumi's pronunciation list (pronunciation/rumi-es.pls,
+ *  locator in pronunciation/rumi-es.json), and refuses to record without it. The list is not
+ *  part of clipFile's stamp: adding it there would rename, and so re-record, every clip. */
+export async function synth(text, voice, lang, dest) {
+  const locators = readLocators();
   const route = WITH_TIMESTAMPS
     ? `/v1/text-to-speech/${voice}/with-timestamps?output_format=${OUTPUT_FORMAT}`
     : `/v1/text-to-speech/${voice}?output_format=${OUTPUT_FORMAT}`;
@@ -149,6 +154,7 @@ async function synth(text, voice, lang, dest) {
       text,
       model_id: MODEL,
       language_code: lang,
+      pronunciation_dictionary_locators: locators,
       voice_settings: {
         stability: 0.5,
         similarity_boost: 0.75,

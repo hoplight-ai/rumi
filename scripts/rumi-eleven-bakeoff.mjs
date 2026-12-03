@@ -45,6 +45,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { MODEL, OUTPUT_FORMAT, SPEED } from './rumi-eleven.mjs';
+import { readLocators } from './rumi-pronounce.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const API = 'https://api.elevenlabs.io';
@@ -152,7 +153,10 @@ function apiKey() {
   return k;
 }
 
-async function synth(text, voiceId, dest) {
+export async function synth(text, voiceId, dest) {
+  // RUMISAY1, 2026-12-03: the same pronunciation list the real render sends, so what he hears
+  // here is what she gets. A missing list stops the call rather than recording without it.
+  const locators = readLocators();
   // The timed endpoint, same price: the per-character times saved beside each clip are the
   // real-service fixture the app's word-by-word slow speed is proved against.
   const res = await fetch(`${API}/v1/text-to-speech/${voiceId}/with-timestamps?output_format=${OUTPUT_FORMAT}`, {
@@ -162,6 +166,7 @@ async function synth(text, voiceId, dest) {
       text,
       model_id: MODEL,
       language_code: 'es',
+      pronunciation_dictionary_locators: locators,
       // Same settings the real render will use, so what he hears is what she gets. style 0 in
       // particular: a teaching voice must say the same word the same way every time.
       voice_settings: { stability: 0.5, similarity_boost: 0.75, style: 0, use_speaker_boost: true, speed: SPEED },

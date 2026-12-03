@@ -416,6 +416,17 @@ assertion.
 neither, and Rumi's has 27 letters. Same rules as the rest — same 1024 frame, base letter before
 the tilde, top-to-bottom, left-to-right.
 
+How the voice **says** the letters is locked by a pronunciation list, `pronunciation/rumi-es.pls`,
+with a copy on the ElevenLabs account whose id and version are in `pronunciation/rumi-es.json`.
+Both recording calls (`rumi-eleven.mjs` and the bake-off) send it, and refuse to record without
+it. Each rule swaps an alphabet line's lone capital for the name the same line says (`Ñ` is read
+`eñe`, `R` is read `erre`); A, I and K are left off because each also stands alone elsewhere in
+what Rumi records. To change it, edit the PLS and run `npm run rumi:11:pronounce`, which pushes a
+new version and rewrites the json; `npm run rumi:11:pronounce:check` reads the account copy back
+for free. On `eleven_multilingual_v2` only whole-word alias rules work, so the list cannot fix the
+sound of ñ or rr inside other words (*niña*, *perro*); that needs a phoneme-capable model and a
+full re-record. The list is not part of a clip's file name, so it renames nothing.
+
 ### The numbers module
 
 Whit referred to it as though it existed. It did not: 17 modules, none of them numbers, and the
